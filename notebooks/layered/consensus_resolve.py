@@ -1,7 +1,8 @@
 """Fix the tours several staged runs agree on and solve again for the trips they leave.
 
 usage: python consensus_resolve.py DIR [DIR ...] [--run RUN_DIR] [--min-runs N] [--per-tour 10]
-                                   [--seed 100] [--time-limit 600] [--save DIR]
+                                   [--seed 100] [--time-limit 600] [--seq-penalty P [--seq-tol 0.1]
+                                   [--seq-extra 2]] [--save DIR]
 
 Each DIR is the `--save` folder of a `staged_rounds.py` run. A tour chosen by at least `--min-runs`
 of them (default all) is fixed, as often as the least of those runs used it. What is left is
@@ -13,7 +14,9 @@ per number of legs less what they delivered. Its candidates are
     chain counts less those of the fixed tours as the shares),
 
 and the model of `od2trs.optimise` is solved on them starting from the best run's solution, so it
-can't end below that run. Reported next to the runs: the fixed tours alone and the whole.
+can't end below that run. With `--seq-penalty` the model also has a soft row per sequence of
+time periods, its target the truth's count (an input, as the chain shares) less the fixed tours'.
+Reported next to the runs: the fixed tours alone and the whole.
 """
 
 import argparse
@@ -28,6 +31,7 @@ import remnant_rounds as rr
 import staged_rounds as sf
 from chains_berlin import DEFAULT_RUN
 from merge_solutions import Scorer, key_of, read_run, union
+from scipy import sparse
 
 from od2trs import io
 from od2trs import optimise as opt
@@ -40,6 +44,53 @@ def taken(tours: pd.DataFrame, times: np.ndarray, cells: int) -> np.ndarray:
     """Trips of each OD cell used by `tours` used `times` times."""
     flat, lengths = tt.flatten_odpairids(tours)
     return np.bincount(flat, weights=np.repeat(times, lengths), minlength=cells).astype(np.int64)
+
+
+def sequences(tours: pd.DataFrame, od_ids: pd.DataFrame) -> np.ndarray:
+    """The sequence of time periods of each tour, as text."""
+    return tt.expand_tours(tours, od_ids)["Timeperiods"].map(";".join).to_numpy()
+
+
+def with_sequence_rows(
+    m: opt.Model, codes: np.ndarray, target: pd.Series, tol: float, extra: int, penalty: float
+) -> opt.Model:
+    """`m` plus a soft row per time-period sequence of the candidates: the tours of that sequence
+    used, within `target` +/- `tol` (and `extra` tours), at `penalty` per tour outside. A slack
+    below the lower bound (+1) and one above the upper (-1) per row, as `rr.soften`."""
+    present = np.unique(codes)
+    k, n = len(present), len(codes)
+    want = target.reindex(present, fill_value=0).to_numpy(float)
+    rows = sparse.csc_matrix(
+        (np.ones(n), (np.searchsorted(present, codes), np.arange(n))), shape=(k, m.matrix.shape[1])
+    )
+    first = m.matrix.shape[0]
+    slack = sparse.csc_matrix(
+        (np.tile([1.0, -1.0], k), (first + np.repeat(np.arange(k), 2), np.arange(2 * k))),
+        shape=(first + k, 2 * k),
+    )
+    return dataclasses.replace(
+        m,
+        matrix=sparse.hstack([sparse.vstack([m.matrix, rows], format="csc"), slack], format="csc"),
+        row_lower=np.concatenate([m.row_lower, np.maximum(0, np.floor(want * (1 - tol)) - extra)]),
+        row_upper=np.concatenate([m.row_upper, np.ceil(want * (1 + tol)) + extra]),
+        cost=np.concatenate([m.cost, np.full(2 * k, penalty)]),
+        x_lower=np.concatenate([m.x_lower, np.zeros(2 * k)]),
+        x_upper=np.concatenate([m.x_upper, np.full(2 * k, np.inf)]),
+        integer=np.concatenate([m.integer, np.zeros(2 * k, dtype=bool)]),
+    )
+
+
+def start_with_slack(m: opt.Model, start: np.ndarray, n_slack: int) -> np.ndarray:
+    """`start` for the tour columns and, for the last `n_slack` / 2 soft rows, the slack that
+    makes it feasible there."""
+    k = n_slack // 2
+    x = np.zeros(m.matrix.shape[1])
+    x[: len(start)] = start
+    act = (m.matrix[-k:, : len(start)] @ start) if k else np.zeros(0)
+    low, up = m.row_lower[-k:], m.row_upper[-k:]
+    x[-n_slack:][0::2] = np.maximum(0, low - act)
+    x[-n_slack:][1::2] = np.maximum(0, act - up)
+    return x
 
 
 def main(folders: list[Path], run: Path, args: argparse.Namespace) -> None:
@@ -109,12 +160,32 @@ def main(folders: list[Path], run: Path, args: argparse.Namespace) -> None:
     caps = {int(n): float(max(q, 0)) for n, q in quota_left.items()}
     model = sf.with_quotas(model, candidates["Nolegs"].to_numpy(), caps)
 
+    codes = None
+    if args.seq_penalty is not None:  # soft target: the truth's time-period sequences (an input)
+        codes = sequences(candidates, od_ids)
+        target = p.truth["Timeperiods"].map(";".join).value_counts()
+        target = target.sub(
+            pd.Series(fixed["Timesused"].to_numpy(), index=sequences(fixed, od_ids))
+            .groupby(level=0)
+            .sum(),
+            fill_value=0,
+        ).clip(lower=0)
+        model = with_sequence_rows(
+            model, codes, target, args.seq_tol, args.seq_extra, args.seq_penalty
+        )
+        log.info(
+            "time-period sequence rows: %d, targets for %s tours",
+            len(np.unique(codes)), f"{target.sum():,.0f}",
+        )  # fmt: skip
+
     # the best run's tours that are not fixed are a feasible start
     covered = [float((r * pool["Nolegs"].to_numpy()).sum()) for r in solutions]
     best = int(np.argmax(covered))
     start = np.zeros(len(candidates))
     in_pool = candidates.index.isin(pool.index)
     start[in_pool] = solutions[best][pool.index.get_indexer(candidates.index[in_pool])]
+    if codes is not None:
+        start = start_with_slack(model, start, 2 * len(np.unique(codes)))
     result = sf.solve_warm(model, start, args.time_limit, p.solver_options)
     if result is None:
         log.info("no solution with hard windows, solving with soft ones")
@@ -143,6 +214,10 @@ def main(folders: list[Path], run: Path, args: argparse.Namespace) -> None:
     rows.append(score.row("fixed tours only", vector(fixed)))
     rows.append(score.row("fixed + resolve", vector(final)))
     print(pd.DataFrame(rows).round(4).to_string(index=False))
+    tvds = rr.marginal_tvds(
+        p, tt.expand_tours(final, od_ids).assign(Timesused=final["Timesused"].to_numpy())
+    )
+    print("marginal tvds:", {k: round(v, 4) for k, v in tvds.items()})
     print(f"\n{len(final):,} distinct tours, {time.monotonic() - started:.0f} s")
     if args.save is not None:
         args.save.mkdir(parents=True, exist_ok=True)
@@ -158,6 +233,11 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=100)
     parser.add_argument("--time-limit", type=float, default=600.0)
     parser.add_argument("--penalty", type=float, default=1.0)
+    parser.add_argument(
+        "--seq-penalty", type=float, help="soft rows on the time-period sequences at this penalty"
+    )
+    parser.add_argument("--seq-tol", type=float, default=0.1, help="relative window of the rows")
+    parser.add_argument("--seq-extra", type=int, default=2, help="tours added to each window")
     parser.add_argument("--save", type=Path)
     args = parser.parse_args()
     args.min_runs = args.min_runs or len(args.folders)
