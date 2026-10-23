@@ -37,7 +37,9 @@ def truth_is_in_pool(truth: pd.DataFrame, od: pd.DataFrame, tps: list[str]) -> p
     """A truth tour is a path of the layered graph if each leg is an OD edge with the purpose
     and direction its activities give, and the periods never decrease."""
     od = od.assign(Direction=od["Direction"].replace({"NonHomeBased": "NonHome"}))
-    edges = set(zip(od["Purpose"], od["Direction"], od["Orig"], od["Dest"], od["Timeperiod"], strict=True))
+    edges = set(
+        zip(od["Purpose"], od["Direction"], od["Orig"], od["Dest"], od["Timeperiod"], strict=True)
+    )
     rank = {tp: i for i, tp in enumerate(tps)}
 
     def check(tour) -> bool:

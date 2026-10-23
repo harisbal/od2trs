@@ -134,6 +134,7 @@ class Problem:
     chain_shares: pd.Series  # share of the tours of each activity chain (input)
     truth: pd.DataFrame
     distance_bins: list[float]  # for the distance marginal
+    seq_shares: pd.Series | None = None  # share of the tours per sequence of time periods (input)
 
 
 def config_of(run: Path) -> dict:
@@ -153,6 +154,25 @@ def config_of(run: Path) -> dict:
     raw["distr_obs"]["distance_bins"] = [math.inf if b is None else b for b in bins]
     exp = Experiment.model_validate(raw)
     return Config.model_validate(prepare.od2trs_config(exp, run)).model_dump(mode="json")
+
+
+def observed_shares(inputs: Path, truth: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Shares of the tours per activity chain and per sequence of time periods: those of the
+    survey (`chain_shares.csv`, `timeperiods_seq_shares.csv` in the inputs), or, for runs
+    prepared before they existed, of the truth tours."""
+    chains, seqs = inputs / "chain_shares.csv", inputs / "timeperiods_seq_shares.csv"
+    if chains.exists() and seqs.exists():
+        c, t = pd.read_csv(chains), pd.read_csv(seqs)
+        shares = pd.Series(
+            c["Percentage"].to_numpy(), index=[tuple(v.split(io.SEQ_SEP)) for v in c["chain"]]
+        )
+        seq = pd.Series(t["Percentage"].to_numpy(), index=t["timeperiods_seq"])
+    else:
+        log.warning("no survey shares in %s: taking them from the truth tours", inputs)
+        shares = truth["Acts"].map(tuple).value_counts(normalize=True)
+        seq = truth["Timeperiods"].map(io.SEQ_SEP.join).value_counts(normalize=True)
+    shares.index = pd.Index(list(shares.index), tupleize_cols=False)  # chains, not a MultiIndex
+    return shares, seq
 
 
 def load(run: Path, chain_noise: float = 0.0, with_distribution: bool = False) -> Problem:
@@ -215,8 +235,7 @@ def load(run: Path, chain_noise: float = 0.0, with_distribution: bool = False) -
                 gid_table[bins.get_loc(iv), nolegs] = gid
 
     truth = pd.read_parquet(run / "truth_tours.parquet")
-    shares = truth["Acts"].map(tuple).value_counts(normalize=True)
-    shares.index = pd.Index(list(shares.index), tupleize_cols=False)  # chains, not a MultiIndex
+    shares, seq_shares = observed_shares(inputs, truth)
     if chain_noise:  # an approximate input: each share times a log-normal factor
         noise = np.random.default_rng(0).lognormal(0.0, chain_noise, len(shares))
         shares = shares * noise / (shares * noise).sum()
@@ -226,6 +245,7 @@ def load(run: Path, chain_noise: float = 0.0, with_distribution: bool = False) -
     return Problem(
         od, tps, cell_dist, lookup, distr_obs, tc["max_costs"].get("Distance", math.inf), ntrs,
         oc["distribution_tolerance"], solver_options, bins, gid_table, shares, truth, distance_bins,
+        seq_shares,
     )  # fmt: skip
 
 

@@ -243,7 +243,9 @@ def sample_tour(W, beta, home: int, rng: np.random.Generator) -> list[tuple[int,
         options = []  # (dest, tp, weight) of every edge that leaves z in a period >= t
         for u in range(t, len(mats)):
             dests, trips = row(mats[u], z)
-            options += [(int(d), u, w * beta[i + 1][d, u]) for d, w in zip(dests, trips, strict=True)]
+            options += [
+                (int(d), u, w * beta[i + 1][d, u]) for d, w in zip(dests, trips, strict=True)
+            ]
         weights = np.array([w for *_, w in options])
         z, t, _ = options[rng.choice(len(options), p=weights / weights.sum())]
         tour.append((z, t))

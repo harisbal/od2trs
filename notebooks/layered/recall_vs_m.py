@@ -65,13 +65,11 @@ def completions(Ct, home: int) -> list[np.ndarray]:
 def candidates(strategy, m, Ct, W, beta, cnt, ranked, home, rng) -> set:
     if strategy == "top":
         return {tuple(t[1:]) for t in ranked[:m]}
-    if strategy == "markov":
-        draw = lambda: ls.sample_tour(W, beta, home, rng)
-    else:  # edges weighted 1, nodes by the number of tours that continue from them
-        draw = lambda: ls.sample_tour(Ct, cnt, home, rng)
+    # markov: edges by the trips; otherwise edges weighted 1, nodes by the tours that continue
+    graph, weights = (W, beta) if strategy == "markov" else (Ct, cnt)
     found = set()
     for _ in range(MAX_DRAWS * m):  # a repeat is discarded, so the list has m distinct tours
-        found.add(tuple(draw()[1:]))
+        found.add(tuple(ls.sample_tour(graph, weights, home, rng)[1:]))
         if len(found) == m:
             break
     return found
@@ -135,10 +133,16 @@ def main(run: Path) -> None:
         rows.append((strategy, m, legs, found, covered, covered / n_truth[legs]))
     table = pd.DataFrame(rows, columns=["strategy", "m", "legs", "candidates", "covered", "recall"])
     by_legs = table.pivot_table(index=["strategy", "m"], columns="legs", values="recall")
-    cand_4 = table[table["legs"] == 4].set_index(["strategy", "m"])["candidates"].rename("cand 4 legs")
-    overall = table.groupby(["strategy", "m"]).agg(candidates=("candidates", "sum"), covered=("covered", "sum"))
+    cand_4 = (
+        table[table["legs"] == 4].set_index(["strategy", "m"])["candidates"].rename("cand 4 legs")
+    )
+    overall = table.groupby(["strategy", "m"]).agg(
+        candidates=("candidates", "sum"), covered=("covered", "sum")
+    )
     overall["recall"] = overall["covered"] / n_truth.sum()
-    out = pd.concat([overall[["candidates", "recall"]], by_legs.add_prefix("recall "), cand_4], axis=1)
+    out = pd.concat(
+        [overall[["candidates", "recall"]], by_legs.add_prefix("recall "), cand_4], axis=1
+    )
     print(out.round(4).to_string())
 
 

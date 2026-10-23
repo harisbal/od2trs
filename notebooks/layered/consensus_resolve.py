@@ -15,7 +15,8 @@ per number of legs less what they delivered. Its candidates are
 
 and the model of `od2trs.optimise` is solved on them starting from the best run's solution, so it
 can't end below that run. With `--seq-penalty` the model also has a soft row per sequence of
-time periods, its target the truth's count (an input, as the chain shares) less the fixed tours'.
+time periods, its target the survey's share of the tours (an input, like the chain shares) less
+the fixed tours'.
 Reported next to the runs: the fixed tours alone and the whole.
 """
 
@@ -161,9 +162,9 @@ def main(folders: list[Path], run: Path, args: argparse.Namespace) -> None:
     model = sf.with_quotas(model, candidates["Nolegs"].to_numpy(), caps)
 
     codes = None
-    if args.seq_penalty is not None:  # soft target: the truth's time-period sequences (an input)
+    if args.seq_penalty is not None:  # soft target: the survey's time-period sequences
         codes = sequences(candidates, od_ids)
-        target = p.truth["Timeperiods"].map(";".join).value_counts()
+        target = p.seq_shares * p.ntrs  # tours per sequence expected from the survey
         target = target.sub(
             pd.Series(fixed["Timesused"].to_numpy(), index=sequences(fixed, od_ids))
             .groupby(level=0)
