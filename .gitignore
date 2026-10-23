@@ -76,3 +76,6 @@ tests/outputs/
 
 # Docs build
 site/
+
+# Local credentials (NEOS user and password for notebooks/layered/neos.py)
+.env

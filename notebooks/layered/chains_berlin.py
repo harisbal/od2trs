@@ -20,12 +20,17 @@ DEFAULT_RUN = Path(__file__).parents[2] / "validation/matsim_berlin/runs/berlin-
 
 
 def load(run: Path) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
-    """The OD as od2trs reads it, the truth tours and the periods in chronological order."""
+    """The OD as od2trs reads it, the truth tours and the periods in chronological order.
+
+    Intrazonal cells stay if the run keeps them (`truth.keep_intrazonal`): the layered graph
+    expresses them as self-loops."""
+    experiment = json.loads((run / "experiment.json").read_text())
     od = pd.read_parquet(run / "inputs/od.parquet")
-    od = od[(od["Trips"] >= 1) & (od["Orig"] != od["Dest"])]
+    od = od[od["Trips"] >= 1]
+    if not experiment["truth"].get("keep_intrazonal", False):
+        od = od[od["Orig"] != od["Dest"]]
     truth = pd.read_parquet(run / "truth_tours.parquet")
-    tps = list(json.loads((run / "experiment.json").read_text())["timeperiods"])
-    return od, truth, tps
+    return od, truth, list(experiment["timeperiods"])
 
 
 def truth_is_in_pool(truth: pd.DataFrame, od: pd.DataFrame, tps: list[str]) -> pd.Series:
