@@ -244,9 +244,9 @@ def observed_distribution(exp: Experiment, tours: pd.DataFrame) -> pd.DataFrame:
 
 
 def observed_sequences(exp: Experiment, tours: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """Shares of the tours per activity chain (`chain`) and per sequence of time periods
-    (`timeperiods_seq`), from the same survey as `observed_distribution` (same persons, and
-    noise of the same size in the `noise` mode)."""
+    """Shares of the tours per activity chain (`chain`), per sequence of time periods
+    (`timeperiods_seq`) and per chain and distance group (`chain_distance`), from the same survey
+    as `observed_distribution` (same persons, and noise of the same size in the `noise` mode)."""
     cfg = exp.distr_obs
     rng = np.random.default_rng(cfg.seed)
     survey = survey_tours(exp, tours, rng)
@@ -259,6 +259,18 @@ def observed_sequences(exp: Experiment, tours: pd.DataFrame) -> dict[str, pd.Dat
             noisy = shares["Percentage"] * noise.lognormal(0, cfg.noise_sd, len(shares))
             shares["Percentage"] = noisy / noisy.sum()
         out[name] = shares
+    # the distance distribution within each activity chain
+    keys = pd.DataFrame(
+        {
+            "chain": survey["Acts"].map(io.SEQ_SEP.join),
+            "Distance_grp": pd.cut(survey["Distance"], cfg.distance_bins).astype(str),
+        }
+    )
+    shares = keys.value_counts(normalize=True).rename("Percentage").reset_index()
+    if cfg.mode == "noise":
+        noisy = shares["Percentage"] * noise.lognormal(0, cfg.noise_sd, len(shares))
+        shares["Percentage"] = noisy / noisy.sum()
+    out["chain_distance"] = shares
     log.info("Observed sequences: %s", {k: len(v) for k, v in out.items()})
     return out
 

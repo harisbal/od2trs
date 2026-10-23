@@ -2,6 +2,8 @@
 
 usage: python identify.py RUN_DIR [--seeds 6] [--parallel 2] [--stagger 240] [--per-tour 10]
                                   [--time-limit 900] [--seq-penalty 1] [--dry-run]
+                                  [--chain-penalty 1] [--distance-penalty 1]
+                                  [--chain-distance-penalty 1]
 
 RUN_DIR is a validation run (see `validation/matsim_berlin`) with the OD, the costs and the survey
 inputs: `distr_obs.csv` (tours per number of legs and distance group), `chain_shares.csv` and
@@ -12,7 +14,9 @@ inputs: `distr_obs.csv` (tours per number of legs and distance group), `chain_sh
      `--parallel` at a time, each started `--stagger` seconds after the one before: the
      candidate pool of a run takes most of the memory while it is built.
   2. `consensus_resolve.py` on them: the tours all the runs chose are fixed and the trips left
-     are solved again, with a soft row per sequence of time periods (`--seq-penalty`).
+     are solved again, with soft rows on the calibration distributions: sequences of time
+     periods, activity chains, distance groups per number of legs and per chain (the
+     `--*-penalty` options; `calibration.py` scores the result).
 
 `--per-tour` is the candidates per tour of the quota. 10 is the cheap setting (three runs on the 1%
 sample: 98.8% of the trips covered, tour F1 0.933); 100 costs ten times the candidates for 99.7% and
@@ -53,8 +57,13 @@ def main(run: Path, args: argparse.Namespace) -> None:
         "--run", str(run), "--save", str(root / "consensus"),
         "--per-tour", str(args.fresh_per_tour), "--time-limit", str(args.time_limit),
     ]  # fmt: skip
-    if args.seq_penalty is not None:
-        consensus += ["--seq-penalty", str(args.seq_penalty)]
+    has_chain_distance = (run / "inputs/chain_distance_shares.csv").exists()
+    if not has_chain_distance and args.chain_distance_penalty is not None:
+        print("no chain_distance_shares.csv in the inputs: no soft rows on the distance per chain")
+    for name in ["seq", "chain", "distance", "chain_distance"]:
+        penalty = getattr(args, f"{name}_penalty")
+        if penalty is not None and (name != "chain_distance" or has_chain_distance):
+            consensus += [f"--{name.replace('_', '-')}-penalty", str(penalty)]
     if args.dry_run:
         for _, command in jobs:
             print(" ".join(command))
@@ -101,7 +110,13 @@ if __name__ == "__main__":
         "--fresh-per-tour", type=float, default=10.0, help="candidates per tour left, consensus"
     )
     parser.add_argument("--time-limit", type=float, default=900.0, help="seconds per stage")
-    parser.add_argument("--seq-penalty", type=float, default=1.0)
+    for name in ["seq", "chain", "distance", "chain-distance"]:
+        parser.add_argument(
+            f"--{name}-penalty",
+            type=float,
+            default=1.0,
+            help=f"soft rows on the {name} distribution (consensus_resolve)",
+        )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     main(args.run, args)

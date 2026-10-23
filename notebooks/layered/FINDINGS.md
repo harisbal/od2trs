@@ -56,6 +56,34 @@ at 10%):
 | single runs, 10 candidates per tour | 96.6–96.7% | 0.906–0.910 | 0.880–0.884 | 0.893–0.897 |
 | three runs of those + consensus, sequence rows | **98.81%** | **0.938** | **0.928** | **0.9331** |
 
+## Respecting the calibration distributions
+
+For a real application the truth does not exist, so the measure that carries over is how closely
+the tours reproduce the calibration distributions of the survey (`calibration.py`, deviation from
+the target as total variation distance). Exact tours matter little for it. The consensus step takes
+soft rows on four distributions, a tour outside the window costing one leg of coverage
+(`consensus_resolve.py --seq-penalty --chain-penalty --distance-penalty --chain-distance-penalty 1`;
+the distance rows replace the hard windows, and their window is relative to the group).
+1% survey run, six staged runs at 100 candidates per tour, deviation from the target:
+
+| distribution | sequence rows only | all four soft |
+|---|---|---|
+| distance group per number of legs | 0.0095 | **0.0048** |
+| distance within 2 / 3 / 4 legs | 0.0064 / 0.0108 / 0.0486 | **0.0033 / 0.0071 / 0.0175** |
+| activity chain | 0.0108 | **0.0046** |
+| time-period sequence | 0.0159 | 0.0159 |
+| chain x distance group (121 groups) | 0.0227 | **0.0129** |
+| distance within chain (mean) | 0.0181 | **0.0109** |
+| trips covered | 99.70% | 99.52% |
+| tour F1 (validation) | 0.9487 | 0.9470 |
+
+The deviation roughly halves for a coverage cost of 0.2 points. Keeping the hard distance windows
+instead of soft ones gives the same (0.0052, coverage 99.50%). The targets come from a survey, so
+they carry sampling noise: forcing them moves the output a little away from the truth in some
+cases and towards it in others (chain: 0.0092 -> 0.0033 from the truth; time-period sequence
+unchanged). The time-period sequence did not move with a ±10% window; a tighter window or a
+higher penalty is the next thing to try.
+
 ## What we learned
 
 **Candidates.** Simple-path enumeration cannot revisit a node (W>O>W inside one period) and
