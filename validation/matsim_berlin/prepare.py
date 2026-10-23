@@ -54,6 +54,9 @@ def prepare(exp: Experiment, data_dir: Path, run_dir: Path) -> dict:
     io.write_table(zones_info(zones), inputs_dir / "zones_info.csv")
     if exp.distr_obs.mode != "none":
         io.write_table(observed_distribution(exp, tours), inputs_dir / "distr_obs.csv")
+        # what the layered identification needs besides the OD, from the same survey
+        for name, shares in observed_sequences(exp, tours).items():
+            io.write_table(shares, inputs_dir / f"{name}_shares.csv")
     tours.to_parquet(run_dir / "truth_tours.parquet", compression="zstd")
     return stats
 
@@ -215,16 +218,21 @@ def zones_info(zones: gpd.GeoDataFrame) -> pd.DataFrame:
     )
 
 
+def survey_tours(exp: Experiment, tours: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    """The tours the observed shares are taken from: all, or those of a sample of the persons."""
+    cfg = exp.distr_obs
+    if cfg.mode != "sample":
+        return tours
+    persons = tours["Person"].unique()
+    survey = rng.choice(persons, size=max(1, round(cfg.sample_frac * len(persons))), replace=False)
+    return tours[tours["Person"].isin(survey)]
+
+
 def observed_distribution(exp: Experiment, tours: pd.DataFrame) -> pd.DataFrame:
     """Shares of the tours per distribution group, exact, from a person sample or noisy."""
     cfg = exp.distr_obs
     rng = np.random.default_rng(cfg.seed)
-    if cfg.mode == "sample":
-        persons = tours["Person"].unique()
-        survey = rng.choice(
-            persons, size=max(1, round(cfg.sample_frac * len(persons))), replace=False
-        )
-        tours = tours[tours["Person"].isin(survey)]
+    tours = survey_tours(exp, tours, rng)
 
     distr = distribution_groups(tours, cfg.dims, cfg.distance_bins)
     distr = distr.value_counts(normalize=True).rename("Percentage").reset_index()
@@ -233,6 +241,26 @@ def observed_distribution(exp: Experiment, tours: pd.DataFrame) -> pd.DataFrame:
         distr["Percentage"] = noisy / noisy.sum()
     log.info("Observed distribution (%s): %d groups", cfg.mode, len(distr))
     return distr
+
+
+def observed_sequences(exp: Experiment, tours: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """Shares of the tours per activity chain (`chain`) and per sequence of time periods
+    (`timeperiods_seq`), from the same survey as `observed_distribution` (same persons, and
+    noise of the same size in the `noise` mode)."""
+    cfg = exp.distr_obs
+    rng = np.random.default_rng(cfg.seed)
+    survey = survey_tours(exp, tours, rng)
+    noise = np.random.default_rng(cfg.seed + 1)
+    out = {}
+    for name, column in [("chain", "Acts"), ("timeperiods_seq", "Timeperiods")]:
+        shares = survey[column].map(io.SEQ_SEP.join).value_counts(normalize=True)
+        shares = shares.rename("Percentage").rename_axis(name).reset_index()
+        if cfg.mode == "noise":
+            noisy = shares["Percentage"] * noise.lognormal(0, cfg.noise_sd, len(shares))
+            shares["Percentage"] = noisy / noisy.sum()
+        out[name] = shares
+    log.info("Observed sequences: %s", {k: len(v) for k, v in out.items()})
+    return out
 
 
 def distribution_groups(
