@@ -41,10 +41,17 @@ def test_a_tour_is_bounded_by_its_scarcest_cell():
     assert solve(TOURS, od).to_dict() == {1: 0, 2: 1}
 
 
-def test_a_cell_repeated_in_a_tour_counts_once_in_its_constraint():
-    # Tour 1 passes cell 0 twice, as the original model did
+def test_a_cell_repeated_in_a_tour_uses_a_trip_each_time():
+    # Tour 1 passes cell 0 twice, so one use of it takes both trips of the cell
     used = solve(tours_frame([(0, 0, 1)]), od_cells({0: 2, 1: 2}))
-    assert used.to_dict() == {1: 2}
+    assert used.to_dict() == {1: 1}
+
+
+def test_repeated_cells_share_the_trips_with_the_tours_that_use_them_once():
+    # Tour 1 takes 2 trips of cell 0 per use and covers 3; tour 2 takes one and covers 2. Tour 1
+    # once plus tour 2 once cover 5 trips, three uses of tour 2 cover 6
+    used = solve(tours_frame([(0, 0, 1), (0, 1)]), od_cells({0: 3, 1: 3}))
+    assert used.to_dict() == {1: 0, 2: 3}
 
 
 # With 3 tours, group 1 (tour 1) needs 1 to 3 of them and group 2 at most 2

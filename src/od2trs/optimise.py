@@ -68,24 +68,25 @@ def build_model(
     in_od = np.zeros(len(trips), dtype=bool)
     in_od[od_ids] = True
 
-    # One (tour, OD cell) entry per distinct cell of a tour
+    # One (tour, OD cell) entry per distinct cell of a tour; a cell it passes k times uses k trips
     odpair, lengths = flatten_odpairids(tours)
     tour_pos = np.repeat(np.arange(n), lengths)
     if len(odpair) and (odpair.min() < 0 or odpair.max() >= len(trips) or not in_od[odpair].all()):
         raise ValueError("Tours refer to OD pairs that are not in the OD")
     stride = len(trips)
-    entries = np.unique(tour_pos * stride + odpair)
+    entries, passes = np.unique(tour_pos * stride + odpair, return_counts=True)
     tour_pos, odpair = entries // stride, entries % stride
 
     # A tour can't be used more often than its scarcest OD cell allows
     x_upper = np.full(n, np.inf)
-    np.minimum.at(x_upper, tour_pos, trips[odpair])
+    np.minimum.at(x_upper, tour_pos, trips[odpair] // passes)
     x_upper[np.isinf(x_upper)] = 0
 
     # One row per OD cell with tours: the trips of the tours using it, at most the OD's
     cells, rows = np.unique(odpair, return_inverse=True)
     cols = [tour_pos]
     row_idx = [rows]
+    values = [passes.astype(float)]
     row_lower = [np.full(len(cells), -np.inf)]
     row_upper = [trips[cells].astype(float)]
     n_rows = n_od_rows = len(cells)
@@ -104,6 +105,7 @@ def build_model(
             positions = tours.index.get_indexer(members)
             cols.append(positions)
             row_idx.append(np.full(len(positions), n_rows))
+            values.append(np.ones(len(positions)))
             row_lower.append([max(0, math.floor((percs[group_id] - distr_perc_tolerance) * ntrs))])
             row_upper.append([math.ceil((percs[group_id] + distr_perc_tolerance) * ntrs)])
             n_rows += 1
@@ -111,7 +113,6 @@ def build_model(
     distr_rows = np.arange(n_od_rows, n_rows)
     cost = -tours["Nolegs"].to_numpy(dtype=float)
     n_cols = n
-    values = [np.ones(sum(len(c) for c in cols))]
     if distr_penalty is not None and len(distr_rows):
         # Per distribution row a slack below the lower bound (+1) and one above the upper (-1)
         n_slack = 2 * len(distr_rows)
