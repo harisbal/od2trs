@@ -14,6 +14,10 @@ inputs: `distr_obs.csv` (tours per number of legs and distance group), `chain_sh
   2. `consensus_resolve.py` on them: the tours all the runs chose are fixed and the trips left
      are solved again, with a soft row per sequence of time periods (`--seq-penalty`).
 
+`--per-tour` is the candidates per tour of the quota. 10 is the cheap setting (three runs on the 1%
+sample: 98.8% of the trips covered, tour F1 0.933); 100 costs ten times the candidates for 99.7% and
+0.949 (six runs).
+
 Everything goes to `RUN_DIR/identify/`: `staged-*/` (the tours of each stage),
 `consensus/final.parquet` and a log per step. A run that is started again continues: finished
 stages are read, not solved. `--dry-run` prints the commands.
@@ -47,7 +51,7 @@ def main(run: Path, args: argparse.Namespace) -> None:
     consensus = [
         sys.executable, str(HERE / "consensus_resolve.py"), *(str(o) for o, _ in jobs),
         "--run", str(run), "--save", str(root / "consensus"),
-        "--per-tour", str(args.per_tour), "--time-limit", str(args.time_limit),
+        "--per-tour", str(args.fresh_per_tour), "--time-limit", str(args.time_limit),
     ]  # fmt: skip
     if args.seq_penalty is not None:
         consensus += ["--seq-penalty", str(args.seq_penalty)]
@@ -90,7 +94,12 @@ if __name__ == "__main__":
     parser.add_argument("--seeds", type=int, default=6)
     parser.add_argument("--parallel", type=int, default=2)
     parser.add_argument("--stagger", type=float, default=240.0, help="seconds between run starts")
-    parser.add_argument("--per-tour", type=float, default=10.0)
+    parser.add_argument(
+        "--per-tour", type=float, default=10.0, help="candidates per tour of the quota, staged runs"
+    )
+    parser.add_argument(
+        "--fresh-per-tour", type=float, default=10.0, help="candidates per tour left, consensus"
+    )
     parser.add_argument("--time-limit", type=float, default=900.0, help="seconds per stage")
     parser.add_argument("--seq-penalty", type=float, default=1.0)
     parser.add_argument("--dry-run", action="store_true")
