@@ -1,6 +1,10 @@
 # What the layered-graph prototypes showed
 
-Berlin validation, H3 resolution 8, vehicle tours only (`validation/matsim_berlin`). The OD is the
+Berlin validation, H3 resolution 8, vehicle tours only (`validation/matsim_berlin`).
+Every pipeline result below (staged runs, consensus, sequence rows, the 1% and 10% runs) is H3
+resolution 8 (about 1,500 cells over Berlin). Resolution 7 appears only in the uncalibrated r7 run
+(`berlin-1pct-h3r7-veh-intra-l6`: intrazonal legs kept, up to 6 legs, no distance rows) used to
+compare solvers; the pipeline has not been run at r7. The OD is the
 sum of the legs of the truth tours; the truth is used for scoring only. Scores are tour
 precision / recall / F1 on a tour's origin zones, time periods and purposes (strict: one wrong
 zone is a miss), and the share of OD trips covered by the chosen tours.
